@@ -115,7 +115,7 @@ func (s *Client) runGoSSHConnection(ctx context.Context, connectionID int) {
 		}
 
 		level.Error(logger).Log("msg", "gossh connection attempt failed", "err", err)
-		s.metrics.sshRestartsCount.WithLabelValues(connectionLabel, err.Error()).Inc()
+		s.metrics.sshRestartsCount.WithLabelValues(connectionLabel, "gossh").Inc()
 		backoffCtrl.Wait()
 	}
 }
