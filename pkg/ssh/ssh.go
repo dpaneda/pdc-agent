@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-kit/log"
@@ -23,7 +24,6 @@ import (
 	"github.com/grafana/pdc-agent/pkg/pdc"
 	"github.com/grafana/pdc-agent/pkg/retry"
 	"github.com/prometheus/client_golang/prometheus"
-	"golang.org/x/crypto/ssh"
 )
 
 const (
@@ -129,13 +129,13 @@ func (cfg *Config) addSSHFlag(s string) error {
 // Client is a client for ssh. It configures and runs ssh commands
 type Client struct {
 	*services.BasicService
-	cfg         *Config
-	SSHCmd      string // SSH command to run, defaults to "ssh". Require for testing.
-	logger      log.Logger
-	km          *KeyManager
-	metrics     *promMetrics
-	forwardPort *uint32
-	sshClient   *ssh.Client
+	cfg          *Config
+	SSHCmd       string // SSH command to run, defaults to "ssh". Require for testing.
+	logger       log.Logger
+	km           *KeyManager
+	metrics      *promMetrics
+	goSSHMu      sync.Mutex
+	goSSHClients map[int]*goSSHConnection
 }
 
 // NewClient returns a new SSH client in an idle state
@@ -188,11 +188,7 @@ func (s *Client) startGoSSH(ctx context.Context) error {
 		return err
 	}
 
-	go func() {
-		if err := s.runGoSSH(ctx); err != nil && ctx.Err() == nil {
-			level.Error(s.logger).Log("msg", "gossh exited unexpectedly", "err", err)
-		}
-	}()
+	go s.runGoSSH(ctx)
 
 	return nil
 }
@@ -306,17 +302,7 @@ func (s *Client) starting(ctx context.Context) error {
 }
 
 func (s *Client) stopping(err error) error {
-	if s.sshClient != nil && s.forwardPort != nil {
-		_, _, e := s.sshClient.SendRequest("cancel-tcpip-forward", false, ssh.Marshal(&remoteForwardRequest{BindAddr: "", BindPort: *s.forwardPort}))
-
-		if e != nil {
-			level.Error(s.logger).Log("error sending cancel-tcpip-forward", e)
-		}
-	}
-
-	if s.sshClient != nil {
-		_ = s.sshClient.Close()
-	}
+	s.stopGoSSH()
 
 	level.Info(s.logger).Log("msg", "stopping ssh client")
 	return err

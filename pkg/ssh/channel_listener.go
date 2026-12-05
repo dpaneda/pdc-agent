@@ -14,11 +14,12 @@ import (
 // NewListenerFromChannel creates a net.Listener that listens for new
 // requests on an ssh channel and converts the request to a net.Conn. The connection
 // that received the channel is required for implementing the net.Conn interface.
-func NewListenerFromChannel(parent ssh.Conn, nc <-chan ssh.NewChannel, promMetrics *promMetrics) net.Listener {
+func NewListenerFromChannel(parent ssh.Conn, nc <-chan ssh.NewChannel, promMetrics *promMetrics, connection string) net.Listener {
 	return &listener{
-		parent:  parent,
-		nc:      nc,
-		metrics: *promMetrics,
+		parent:     parent,
+		nc:         nc,
+		metrics:    *promMetrics,
+		connection: connection,
 	}
 }
 
@@ -30,6 +31,7 @@ type listener struct {
 	mu         sync.RWMutex
 	chanclosed bool
 	metrics    promMetrics
+	connection string
 }
 
 func (l *listener) ok() bool {
@@ -59,6 +61,7 @@ func (l *listener) Accept() (net.Conn, error) {
 		return nil, err
 	}
 	l.metrics.goOpenChannelsCount.Inc()
+	l.metrics.openChannelsCount.WithLabelValues(l.connection).Inc()
 
 	go ssh.DiscardRequests(reqs)
 
@@ -79,6 +82,7 @@ func ToNetConn(parent ssh.Conn, ch ssh.Channel, l *listener) net.Conn {
 		Channel:    ch,
 		parentConn: parent,
 		metrics:    l.metrics,
+		connection: l.connection,
 	}
 }
 
@@ -90,6 +94,7 @@ type channel struct {
 	deadlineCanceled chan struct{}
 	mu               sync.Mutex
 	metrics          promMetrics
+	connection       string
 	// we only want to do teardown one time
 	closeOnce sync.Once
 }
@@ -97,6 +102,7 @@ type channel struct {
 func (c *channel) Close() (err error) {
 	c.closeOnce.Do(func() {
 		c.metrics.goOpenChannelsCount.Dec()
+		c.metrics.openChannelsCount.WithLabelValues(c.connection).Dec()
 
 		err = c.Channel.Close()
 	})
